@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { HORIZON_N } from './environment';
 import { PALETTES } from './palettes';
+import { GLOW_PARS, GLOW_VERTEX, SkyGlow } from './skyGlow';
+import { WATER_LAYER, waterUniforms } from './water';
 
 export interface PixelSettings {
   size: number;
@@ -66,6 +68,7 @@ uniform int uPaletteSize;
 uniform vec3 uPalette[${MAX_COLORS}];
 out vec4 outColor;
 ${OKLAB}
+${GLOW_PARS}
 
 const float HAZE_TOP = 150.0;
 
@@ -107,6 +110,12 @@ void main() {
   vec3 haze = texture(tHorizon, vec2((atan(ray.z, ray.x) + uTurn) / 6.2831853 + 0.5, 0.5)).rgb;
 
   vec3 forward = -uCamWorld[2].xyz;
+  vec3 shafts = uGlowSet.x > 0.0 ? uGlow * uGlowSet.x * 1.5 * textureLod(tRays, gl_FragCoord.xy / uLow, 0.0).r : vec3(0.0);
+  vec3 lens = glare(gl_FragCoord.xy, ray);
+  vec3 stars = uGlowSet.z > 0.0 && ray.y > 0.0 ? starlight(low, ray) * uGlowSet.z * smoothstep(0.0, 0.22, ray.y) : vec3(0.0);
+  // Снимок неба у самого солнца пересвечен до белого: возвращаем ему цвет.
+  float near0 = uSun.z * uGlowSet.y * exp(-acos(clamp(dot(ray, uSunDir), -1.0, 1.0)) * 3.0);
+  vec3 warm = mix(vec3(1.0), uGlow / max(max(uGlow.r, max(uGlow.g, uGlow.b)), 1e-6), min(near0, 1.0) * 0.8);
   float ground = exp(-clamp(uCamWorld[3].y, -60.0, 600.0) / HAZE_TOP);
 
   for (int y = 0; y < uSS; y++) {
@@ -132,7 +141,14 @@ void main() {
         // Всё, что стоит за главным деревом, чуть светлее и бледнее, чтобы крона не терялась на фоне леса.
         c = mix(c, haze * 0.8, uFocus.y * smoothstep(uFocus.x, uFocus.x * 1.5 + 12.0, d));
       }
-      else c = mix(c, haze, exp(-max(ray.y, 0.0) * 22.0) * smoothstep(0.0, 0.0008, uFog));
+      else {
+        // Облака и сияние луны закрывают звёзды.
+        c += stars / uExposure * (1.0 - smoothstep(0.35, 1.3, dot(c, vec3(0.2126, 0.7152, 0.0722)) * uExposure));
+        c *= warm;
+        c = mix(c, haze, exp(-max(ray.y, 0.0) * 22.0) * smoothstep(0.0, 0.0008, uFog));
+      }
+      // Чем дальше предмет, тем больше светящегося воздуха перед ним.
+      c += shafts * (solid ? 1.0 - 0.6 * exp(-d * 0.04) : 0.3) + lens;
       sum += filmic(c * uExposure);
       covered += 1.0;
     }
@@ -176,6 +192,19 @@ void main() {
   outColor = vec4(toSrgb(fromOklab(lab)), 1.0);
 }`;
 
+/** Копия кадра без воды: цвет и расстояние вдоль взгляда. Из буфера, в который рисуешь, читать нельзя. */
+const UNDER_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform sampler2D tColor;
+uniform highp sampler2D tDepth;
+uniform vec2 uClip;
+out vec4 outColor;
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  float z = texelFetch(tDepth, at, 0).r * 2.0 - 1.0;
+  outColor = vec4(min(texelFetch(tColor, at, 0).rgb, vec3(2000.0)), 2.0 * uClip.x * uClip.y / (uClip.y + uClip.x - z * (uClip.y - uClip.x)));
+}`;
+
 const UPSCALE_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform sampler2D tLow;
@@ -204,6 +233,10 @@ function srgbHexToOklab(hex: string): THREE.Vector3 {
 export class PixelPipeline {
   private readonly hi: THREE.WebGLRenderTarget;
   private readonly low: THREE.WebGLRenderTarget;
+  private readonly under: THREE.WebGLRenderTarget;
+  private readonly copy: THREE.ShaderMaterial;
+  /** Есть ли в сцене вода. Без неё второй проход не нужен. */
+  wet = false;
   private readonly quad: THREE.Mesh;
   private readonly flat = new THREE.Scene();
   private readonly flatCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -211,6 +244,7 @@ export class PixelPipeline {
   private readonly upscale: THREE.ShaderMaterial;
   private readonly horizon = new THREE.DataTexture(new Uint16Array(HORIZON_N * 4), HORIZON_N, 1, THREE.RGBAFormat, THREE.HalfFloatType);
   exposure = 1;
+  readonly glow: SkyGlow;
   lowWidth = 1;
   lowHeight = 1;
 
@@ -226,12 +260,19 @@ export class PixelPipeline {
       magFilter: THREE.NearestFilter,
       depthBuffer: false,
     });
+    this.under = new THREE.WebGLRenderTarget(4, 4, {
+      type: renderer.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+    });
+    waterUniforms.tUnder.value = this.under.texture;
     this.horizon.wrapS = THREE.RepeatWrapping;
     this.horizon.minFilter = this.horizon.magFilter = THREE.LinearFilter;
     this.horizon.needsUpdate = true;
     const u = (value: unknown) => ({ value });
     this.pixel = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, vertexShader: FULLSCREEN, fragmentShader: PIXEL_FRAGMENT, depthTest: false, depthWrite: false,
+      glslVersion: THREE.GLSL3, vertexShader: GLOW_VERTEX, fragmentShader: PIXEL_FRAGMENT, depthTest: false, depthWrite: false,
       uniforms: {
         tColor: u(this.hi.texture), tDepth: u(this.hi.depthTexture), uSS: u(2), uLow: u(new THREE.Vector2()),
         uClip: u(new THREE.Vector2()), uExposure: u(1), uOutline: u(0), uLevels: u(0), uDither: u(0),
@@ -240,6 +281,12 @@ export class PixelPipeline {
         uCutout: u(false), uPaletteSize: u(0),
         uPalette: u(Array.from({ length: MAX_COLORS }, () => new THREE.Vector3())),
       },
+    });
+    this.glow = new SkyGlow(FULLSCREEN, this.hi.depthTexture!, this.pixel.uniforms as never);
+    Object.assign(this.pixel.uniforms, this.glow.uniforms);
+    this.copy = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3, vertexShader: FULLSCREEN, fragmentShader: UNDER_FRAGMENT, depthTest: false, depthWrite: false,
+      uniforms: { tColor: u(this.hi.texture), tDepth: u(this.hi.depthTexture), uClip: this.pixel.uniforms.uClip },
     });
     this.upscale = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: FULLSCREEN, fragmentShader: UPSCALE_FRAGMENT, depthTest: false, depthWrite: false,
@@ -257,6 +304,7 @@ export class PixelPipeline {
 
   setFog(density: number): void {
     this.pixel.uniforms.uFog.value = density;
+    waterUniforms.uHaze.value = density;
   }
 
   apply(s: PixelSettings, fog: FogSettings): void {
@@ -300,9 +348,40 @@ export class PixelPipeline {
     u.uInvProj.value.copy(camera.projectionMatrixInverse);
     u.uCamWorld.value.copy(camera.matrixWorld);
     u.uCutout.value = cutout;
-    this.renderer.setRenderTarget(this.hi);
-    this.renderer.render(scene, camera);
+    if (cutout || !this.wet) {
+      // Дождь живёт в слое воды и рисуется вместе со всеми.
+      if (!cutout) camera.layers.enable(WATER_LAYER);
+      this.renderer.setRenderTarget(this.hi);
+      this.renderer.render(scene, camera);
+    } else this.renderWet(scene, camera);
+    this.glow.render((m, t) => this.pass(m, t), camera, w, h, !cutout);
     this.pass(this.pixel, this.low);
+  }
+
+  /** Сначала всё, кроме воды, потом вода: она отражает и преломляет уже готовый кадр. */
+  private renderWet(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    const { renderer, hi, under } = this;
+    if (under.width !== hi.width || under.height !== hi.height) under.setSize(hi.width, hi.height);
+    waterUniforms.uProj.value.copy(camera.projectionMatrix);
+    camera.layers.set(0);
+    renderer.setRenderTarget(hi);
+    renderer.render(scene, camera);
+    this.pass(this.copy, under);
+    const { background } = scene;
+    camera.layers.set(WATER_LAYER);
+    renderer.autoClear = false;
+    // Небо и матрицы уже готовы после первого прохода.
+    scene.background = null;
+    scene.matrixWorldAutoUpdate = false;
+    try {
+      renderer.setRenderTarget(hi);
+      renderer.render(scene, camera);
+    } finally {
+      renderer.autoClear = true;
+      scene.background = background;
+      scene.matrixWorldAutoUpdate = true;
+      camera.layers.enable(0);
+    }
   }
 
   /** size: сколько физических пикселей экрана занимает один пиксель картинки. */
@@ -314,7 +393,10 @@ export class PixelPipeline {
 
   /** Спрайт с прозрачным фоном: каждый пиксель картинки равен пикселю PNG. */
   sprite(scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number): HTMLCanvasElement {
+    // Спрайт рисуется другой камерой, поэтому карта теней нужна своя, а следующему кадру снова нужна прежняя.
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderLow(scene, camera, w, h, true);
+    this.renderer.shadowMap.needsUpdate = true;
     const px = new Uint8Array(w * h * 4);
     this.renderer.readRenderTargetPixels(this.low, 0, 0, w, h, px);
     this.renderer.setRenderTarget(null);

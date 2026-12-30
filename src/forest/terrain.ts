@@ -25,10 +25,10 @@ function makePatch(cols: number, rows: number): Patch {
 }
 
 /** flip: у дали столбцы идут по кругу, и лицевая сторона получается обратной. */
-export function patchIndices(p: Patch, fromCol = 0, toCol = p.cols - 1, flip = false): Uint32Array {
-  const out = new Uint32Array((p.rows - 1) * (toCol - fromCol) * 6);
+export function patchIndices(p: Patch, fromCol = 0, toCol = p.cols - 1, flip = false, fromRow = 0, toRow = p.rows - 1): Uint32Array {
+  const out = new Uint32Array((toRow - fromRow) * (toCol - fromCol) * 6);
   let o = 0;
-  for (let j = 0; j < p.rows - 1; j++) {
+  for (let j = fromRow; j < toRow; j++) {
     for (let i = fromCol; i < toCol; i++) {
       const a = j * p.cols + i;
       const b = a + p.cols;
@@ -319,14 +319,22 @@ export class Terrain {
     return clamp((x / this.half + 1) * 0.5 * GRID, 0, GRID - 1e-4);
   }
 
-  /** Ячейка сетки под точкой: первый узел, доли внутри ячейки и сетка. */
-  private locate(x: number, z: number): { patch: Patch; k: number; u: number; v: number } {
+  /** Последняя найденная ячейка. Поле одно на всех: высоту спрашивают сотни тысяч раз, и объект на каждый вопрос слишком дорог. */
+  private readonly cell: { patch: Patch; k: number; u: number; v: number } = { patch: this.near, k: 0, u: 0, v: 0 };
+
+  /** Находит ячейку сетки под точкой: первый узел, доли внутри ячейки и сетку. */
+  private locate(x: number, z: number): void {
+    const { cell } = this;
     if (Math.max(Math.abs(x), Math.abs(z)) <= this.half) {
       const fx = this.gridCoord(x);
       const fz = this.gridCoord(z);
       const i = Math.floor(fx);
       const j = Math.floor(fz);
-      return { patch: this.near, k: j * (GRID + 1) + i, u: fx - i, v: fz - j };
+      cell.patch = this.near;
+      cell.k = j * (GRID + 1) + i;
+      cell.u = fx - i;
+      cell.v = fz - j;
+      return;
     }
     const r = Math.hypot(x, z);
     const b = this.border(x / r, z / r, this.farHalf);
@@ -335,37 +343,49 @@ export class Terrain {
     const fi = (((Math.atan2(z, x) / (Math.PI * 2) + 1) % 1) * SPOKES) % SPOKES;
     const i = Math.floor(fi);
     const j = Math.floor(fj);
-    return { patch: this.far, k: j * (SPOKES + 1) + i, u: fi - i, v: fj - j };
+    cell.patch = this.far;
+    cell.k = j * (SPOKES + 1) + i;
+    cell.u = fi - i;
+    cell.v = fj - j;
   }
 
-  private sample(kind: 'normal' | 'color' | 'splat', stride: number, offset: number, x: number, z: number): number {
-    const { patch, k, u, v } = this.locate(x, z);
-    const d = patch[kind];
-    const at = (n: number) => d[n * stride + offset];
-    return lerp(lerp(at(k), at(k + 1), u), lerp(at(k + patch.cols), at(k + patch.cols + 1), u), v);
+  /** Значение в найденной ячейке. */
+  private blend(data: Float32Array, cols: number, stride: number, offset: number): number {
+    const { k, u, v } = this.cell;
+    const a = k * stride + offset;
+    const b = a + cols * stride;
+    return lerp(lerp(data[a], data[a + stride], u), lerp(data[b], data[b + stride], u), v);
   }
 
   /** Высота точно по треугольникам сетки, чтобы деревья не висели над склоном. */
   heightAt(x: number, z: number): number {
-    const { patch, k, u, v } = this.locate(x, z);
-    const y = (n: number) => patch.position[n * 3 + 1];
-    const c = k + patch.cols;
-    if (u + v <= 1) return y(k) + u * (y(k + 1) - y(k)) + v * (y(c) - y(k));
-    return y(c + 1) + (1 - u) * (y(c) - y(c + 1)) + (1 - v) * (y(k + 1) - y(c + 1));
+    this.locate(x, z);
+    const { patch, k, u, v } = this.cell;
+    const y = patch.position;
+    const a = k * 3 + 1;
+    const c = a + patch.cols * 3;
+    if (u + v <= 1) return y[a] + u * (y[a + 3] - y[a]) + v * (y[c] - y[a]);
+    return y[c + 3] + (1 - u) * (y[c] - y[c + 3]) + (1 - v) * (y[a + 3] - y[c + 3]);
   }
 
   /** Вертикальная составляющая нормали: 1 на ровном месте. */
   flatness(x: number, z: number): number {
-    return this.sample('normal', 3, 1, x, z);
+    this.locate(x, z);
+    const { patch } = this.cell;
+    return this.blend(patch.normal, patch.cols, 3, 1);
   }
 
   colorAt(x: number, z: number): V3 {
-    return [this.sample('color', 3, 0, x, z), this.sample('color', 3, 1, x, z), this.sample('color', 3, 2, x, z)];
+    this.locate(x, z);
+    const { color, cols } = this.cell.patch;
+    return [this.blend(color, cols, 3, 0), this.blend(color, cols, 3, 1), this.blend(color, cols, 3, 2)];
   }
 
   /** Доля покрытия: 0 трава, 1 почва, 2 камень, 3 песок. */
   cover(layer: 0 | 1 | 2 | 3, x: number, z: number): number {
-    return this.sample('splat', 4, layer, x, z);
+    this.locate(x, z);
+    const { patch } = this.cell;
+    return this.blend(patch.splat, patch.cols, 4, layer);
   }
 
   /** Насколько место подходит траве: не вода, не скала, не песок, не снег. */

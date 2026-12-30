@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Noise2, Rng, smoothstep } from '../core/random';
 import { climateUniforms, injectSurface } from '../render/climate';
+import { CulledBatch, ORDER, type View } from '../render/culling';
 import { WIND_PARS, windUniforms } from '../render/wind';
 import { completeTree, type TreeParams } from '../tree/params';
 import { hexToLinear, type V3 } from '../tree/skeleton';
@@ -114,6 +116,8 @@ class Sketch {
   readonly col: number[] = [];
   readonly nor: number[] = [];
   readonly tint: number[] = [];
+  /** Собирать упрощённую форму для дальних растений. */
+  static simple = false;
 
   tri(a: V3, b: V3, c: V3, ca: V3, cb: V3, cc: V3, tint = 0, n?: V3): this {
     this.pos.push(...a, ...b, ...c);
@@ -130,6 +134,7 @@ class Sketch {
 
   /** Изогнутая лента: лист папоротника, травинка, стебель. */
   ribbon(at: V3, dir: number, reach: number, height: number, width: number, low: V3, high: V3, parts = 3, arch = 1, tint = 0): this {
+    if (Sketch.simple) parts = Math.min(parts, 2);
     const cos = Math.cos(dir);
     const sin = Math.sin(dir);
     const point = (t: number): V3 => [at[0] + cos * reach * t, at[1] + height * (arch * Math.sin(t * Math.PI * 0.62) + (1 - arch) * t), at[2] + sin * reach * t];
@@ -138,8 +143,13 @@ class Sketch {
       const t1 = (i + 1) / parts;
       const [p, q] = [point(t0), point(t1)];
       const w0 = width * Math.sin(Math.PI * Math.min(1, t0 * 0.75 + 0.25));
-      const w1 = i === parts - 1 ? 0.004 : width * Math.sin(Math.PI * Math.min(1, t1 * 0.75 + 0.25));
+      const w1 = width * Math.sin(Math.PI * Math.min(1, t1 * 0.75 + 0.25));
       const c = (t: number): V3 => [low[0] + (high[0] - low[0]) * t, low[1] + (high[1] - low[1]) * t, low[2] + (high[2] - low[2]) * t];
+      if (i === parts - 1) {
+        // Кончик сходится в точку, второй треугольник там не нужен.
+        this.tri([p[0] - sin * w0, p[1], p[2] + cos * w0], [p[0] + sin * w0, p[1], p[2] - cos * w0], q, c(t0), c(t0), c(t1), tint);
+        break;
+      }
       this.quad([p[0] - sin * w0, p[1], p[2] + cos * w0], [p[0] + sin * w0, p[1], p[2] - cos * w0], [q[0] + sin * w1, q[1], q[2] - cos * w1], [q[0] - sin * w1, q[1], q[2] + cos * w1], c(t0), c(t1), tint);
     }
     return this;
@@ -147,6 +157,7 @@ class Sketch {
 
   /** Тело вращения: шляпка гриба, рогоз, кактус. */
   lathe(at: V3, profile: [number, number][], sides: number, color: V3, tint = 0): this {
+    if (Sketch.simple) sides = Math.max(3, Math.ceil(sides / 2));
     for (let i = 0; i < profile.length - 1; i++) {
       const [r0, y0] = profile[i];
       const [r1, y1] = profile[i + 1];
@@ -169,7 +180,7 @@ class Sketch {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('aTint', new THREE.Float32BufferAttribute(this.tint, 1));
-    return g;
+    return mergeVertices(g);
   }
 }
 
@@ -324,7 +335,7 @@ const HABIT: Record<PlantId, { make: () => Sketch; room: number; habit: [number,
   cactus: { make: cactus, room: 500, habit: [0, 0, 0, 0], solid: true },
 };
 
-function plantMesh(id: PlantId): THREE.InstancedMesh {
+function plantBatch(id: PlantId): CulledBatch {
   const { make, room, habit, solid } = HABIT[id];
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
@@ -354,48 +365,69 @@ function plantMesh(id: PlantId): THREE.InstancedMesh {
   };
   m.customProgramCacheKey = () => `flora-${solid ? 'solid' : 'leaf'}`;
   const mesh = new THREE.InstancedMesh(make().build(), m, room);
-  mesh.setColorAt(0, new THREE.Color(1, 1, 1));
-  mesh.count = 0;
-  mesh.frustumCulled = false;
   mesh.receiveShadow = true;
+  mesh.renderOrder = ORDER.plants;
   mesh.castShadow = id === 'cactus' || id === 'reed' || id === 'fern';
-  return mesh;
+  Sketch.simple = true;
+  const simple = make().build();
+  Sketch.simple = false;
+  return new CulledBatch(mesh, room, 10, mesh.castShadow ? 5 : 1.5, simple, 24);
 }
 
 /** Мелкие растения вокруг камеры. Место каждого зависит только от мира, поэтому при движении они не прыгают. */
 export class Flora {
   readonly group = new THREE.Group();
-  private readonly meshes = Object.fromEntries((Object.keys(HABIT) as PlantId[]).map((id) => [id, plantMesh(id)])) as Record<PlantId, THREE.InstancedMesh>;
+  private readonly meshes = Object.fromEntries((Object.keys(HABIT) as PlantId[]).map((id) => [id, plantBatch(id)])) as Record<PlantId, CulledBatch>;
 
   /** Где сейчас растут цветы: сюда слетаются бабочки. */
   blooms: V3[] = [];
 
   constructor() {
-    this.group.add(...Object.values(this.meshes));
+    this.group.add(...Object.values(this.meshes).flatMap((b) => b.meshes));
   }
 
   get total(): number {
-    return Object.values(this.meshes).reduce((n, m) => n + m.count, 0);
+    return Object.values(this.meshes).reduce((n, m) => n + m.total, 0);
   }
 
   count(id: PlantId): number {
-    return this.meshes[id].count;
+    return this.meshes[id].total;
   }
 
   private put(id: PlantId, x: number, y: number, z: number, scale: number, rot: number, c: V3): void {
-    const mesh = this.meshes[id];
-    if (mesh.count >= HABIT[id].room) return;
     const cos = Math.cos(rot) * scale;
     const sin = Math.sin(rot) * scale;
-    (mesh.instanceMatrix.array as Float32Array).set([cos, 0, -sin, 0, 0, scale, 0, 0, sin, 0, cos, 0, x, y, z, 1], mesh.count * 16);
-    (mesh.instanceColor!.array as Float32Array).set(c, mesh.count * 3);
-    mesh.count++;
+    this.meshes[id].put([cos, 0, -sin, 0, 0, scale, 0, 0, sin, 0, cos, 0, x, y, z, 1], c);
   }
 
-  fill(settings: ForestSettings, terrain: Terrain, cx: number, cz: number, reach: number, shade: (x: number, z: number) => number): void {
+  private work: Generator<void> | null = null;
+
+  /** Сажает всё сразу. */
+  fill(...where: Parameters<Flora['plant']>): void {
+    this.start(...where);
+    this.advance(Infinity);
+  }
+
+  /** Начинает пересадку по частям: пока она идёт, на экране остаются прежние растения. */
+  start(...where: Parameters<Flora['plant']>): void {
+    this.work = this.plant(...where);
+  }
+
+  get busy(): boolean {
+    return this.work !== null;
+  }
+
+  /** Сажает не дольше budget миллисекунд. */
+  advance(budget: number): void {
+    const stop = performance.now() + budget;
+    while (this.work && !this.work.next().done) if (performance.now() >= stop) return;
+    this.work = null;
+  }
+
+  private *plant(settings: ForestSettings, terrain: Terrain, cx: number, cz: number, reach: number, shade: (x: number, z: number) => number): Generator<void> {
     const { flora: f, seed } = settings;
-    for (const m of Object.values(this.meshes)) m.count = 0;
-    this.blooms = [];
+    for (const m of Object.values(this.meshes)) m.clear();
+    const blooms: V3[] = [];
     const petals = [hexToLinear(f.flowerA), hexToLinear(f.flowerB), [0.85, 0.5, 0.06] as V3];
     const caps: V3[] = [[0.55, 0.05, 0.03], [0.42, 0.2, 0.07], [0.62, 0.42, 0.16]];
     const noise = new Noise2(seed + 777);
@@ -448,17 +480,17 @@ export class Flora {
           const id: PlantId = zone < -0.12 ? 'spike' : zone < 0.16 ? 'daisy' : 'tulip';
           const tone = petals[zone < -0.12 ? 1 : other < 0.68 ? 0 : other < 0.88 ? 1 : 2];
           this.put(id, x, y, z, size * 1.1, rot, tone);
-          this.blooms.push([x, y, z]);
+          blooms.push([x, y, z]);
         } else if (lot < f.tallGrass * 0.75 * meadow) this.put('feather', x, y, z, size * 0.8, rot, WHITE);
       }
+      yield;
     }
-    for (const m of Object.values(this.meshes)) {
-      if (m.count === 0) continue;
-      for (const [data, width] of [[m.instanceMatrix, 16], [m.instanceColor!, 3]] as const) {
-        data.clearUpdateRanges();
-        data.addUpdateRange(0, m.count * width);
-        data.needsUpdate = true;
-      }
-    }
+    // Все виды меняются в одном кадре, иначе цветок и трава на миг стояли бы на одном месте.
+    for (const m of Object.values(this.meshes)) m.seal();
+    this.blooms = blooms;
+  }
+
+  cull(view: View): void {
+    for (const m of Object.values(this.meshes)) m.cull(view);
   }
 }

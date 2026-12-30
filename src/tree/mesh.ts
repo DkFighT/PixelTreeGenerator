@@ -18,18 +18,20 @@ export interface MeshData {
 /**
  * Уровни детализации: доля листьев, во сколько раз крупнее каждый, грани и шаг колец.
  * Ветки тоньше thin от высоты дерева пропускаются: на таком расстоянии они меньше пикселя.
+ * roots: до какого порядка видны корни; fine: есть ли лианы и плоды; px: при какой высоте в пикселях уровень включается.
  */
-/** Номер самого дешёвого уровня. */
-export const FAR_LOD = 3;
-const FAR_CARDS = 48;
-
 export const LODS = [
-  { leaves: 1, scale: 1, sides: 1, step: 1, maxLevel: 9, thin: 0 },
-  { leaves: 0.22, scale: 1.85, sides: 0.6, step: 2, maxLevel: 2, thin: 0.0028 },
-  { leaves: 0.055, scale: 3.3, sides: 0.4, step: 4, maxLevel: 1, thin: 0.008 },
+  { leaves: 1, scale: 1, sides: 1, step: 1, maxLevel: 9, thin: 0, roots: 2, fine: true, px: 260 },
+  { leaves: 0.5, scale: 1.38, sides: 0.75, step: 1, maxLevel: 3, thin: 0.0016, roots: 1, fine: true, px: 130 },
+  { leaves: 0.22, scale: 1.85, sides: 0.6, step: 2, maxLevel: 2, thin: 0.0028, roots: 0, fine: true, px: 80 },
+  { leaves: 0.11, scale: 2.5, sides: 0.5, step: 3, maxLevel: 2, thin: 0.0055, roots: 0, fine: true, px: 50 },
+  { leaves: 0.055, scale: 3.3, sides: 0.4, step: 4, maxLevel: 1, thin: 0.008, roots: -1, fine: false, px: 26 },
   // Дальний лес на горах: силуэт из полусотни крупных карточек и ствол-призма.
-  { leaves: 0, scale: 1, sides: 0.1, step: 9, maxLevel: 0, thin: 0.01 },
+  { leaves: 0, scale: 1, sides: 0.1, step: 9, maxLevel: 0, thin: 0.01, roots: -1, fine: false, px: 0 },
 ] as const;
+/** Номер самого дешёвого уровня. */
+export const FAR_LOD = LODS.length - 1;
+const FAR_CARDS = 48;
 
 /** Собирает вершины в растущие типизированные массивы: заметно быстрее обычных. */
 class Builder {
@@ -145,8 +147,8 @@ export function buildWood(graph: TreeGraph, lod: number): MeshData {
     // Без листвы силуэт держится на ветках, поэтому у голого дерева главные остаются.
     const deepest = lod === FAR_LOD && graph.leaves.length === 0 ? 1 : q.maxLevel;
     if (stem.kind === Kind.Branch && (stem.level > deepest || stem.rad[0] < q.thin * params.trunk.height)) continue;
-    if (stem.kind === Kind.Root && stem.level > (lod === 0 ? 2 : lod === 1 ? 0 : -1)) continue;
-    if (stem.kind === Kind.Vine && lod >= 2) continue;
+    if (stem.kind === Kind.Root && stem.level > q.roots) continue;
+    if (stem.kind === Kind.Vine && !q.fine) continue;
     if (stem === main && lod < FAR_LOD) {
       addTrunk(out, graph, stem, noise, tint, Math.max(6, Math.round(SIDES.trunk * q.sides)), q.step);
       continue;
@@ -281,7 +283,7 @@ export function buildFoliage(graph: TreeGraph, lod: number): MeshData {
     const c: V3 = [l.color[0] * shadeAo, l.color[1] * shadeAo, l.color[2] * lerp(shadeAo, 1, 0.12)];
     const at = out.size;
     // Отрицательная фаза помечает карточки дальних уровней: зимой они изображают голые ветки.
-    const phase = lod >= 2 ? -l.phase - 1e-4 : l.phase;
+    const phase = !q.fine ? -l.phase - 1e-4 : l.phase;
     const tip = add(l.p, l.axis, size);
     // Лёгкий изгиб кончика вниз оживляет силуэт.
     tip[1] -= size * 0.12;
@@ -305,7 +307,7 @@ export function buildFoliage(graph: TreeGraph, lod: number): MeshData {
   take(graph.leaves);
   take(graph.vineLeaves);
 
-  if (lod < 2) {
+  if (q.fine) {
     for (const f of graph.fruits) {
       const at = out.size;
       const c: V3 = [f.color[0] * f.ao, f.color[1] * f.ao, f.color[2] * f.ao];

@@ -1,15 +1,20 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { climateUniforms, injectSurface } from '../render/climate';
+import { ORDER, type View } from '../render/culling';
 import { WIND_PARS, windUniforms } from '../render/wind';
 import type { TreeModel } from '../tree/model';
 import type { PlantedTree } from './planting';
 
-/** Сколько секторов вокруг участка: невидимые секторы видеокарта не рисует. */
-export const SECTORS = 8;
+/** На сколько кусков по кругу и по удалению разрезан горный лес: куски за кадром не рисуются. */
+const SECTORS = 16;
+const BANDS = 3;
 const SIDES = 5;
+/** Крона ниже стольких пикселей картинки рисуется упрощённой: лишних граней на ней уже не разглядеть. */
+const SMALL = 12;
 
-/** Самое грубое дерево: силуэт кроны, снятый с настоящей модели, примерно 25 треугольников. */
-export function blobGeometry(model: TreeModel): THREE.BufferGeometry {
+/** Самое грубое дерево: силуэт кроны, снятый с настоящей модели, примерно 40 треугольников, а у tiny втрое меньше. */
+export function blobGeometry(model: TreeModel, tiny = false): THREE.BufferGeometry {
   const { crown, height, radius } = model;
   const bark = new THREE.Color(model.params.bark.color).multiplyScalar(0.8);
   const pos: number[] = [];
@@ -67,21 +72,27 @@ export function blobGeometry(model: TreeModel): THREE.BufferGeometry {
     }
     const span = top - low;
     // Низ кроны в тени самой кроны, верх на свету.
-    lathe([
+    // Четырёхгранник в среднем уже пятигранника, поэтому чуть раздут.
+    if (tiny) lathe([
+      { r: bands[0] * 0.98, y: low + span * 0.08, c: tones[0].clone().multiplyScalar(0.66) },
+      { r: bands[1] * 1.04, y: low + span * 0.52, c: tones[1].clone().multiplyScalar(0.95) },
+      { r: 0, y: top + span * 0.03, c: tones[2].clone().multiplyScalar(1.2) },
+    ], 4, 1);
+    else lathe([
       { r: bands[0] * 0.55, y: low, c: tones[0].clone().multiplyScalar(0.5) },
       { r: bands[0], y: low + span * 0.2, c: tones[0].clone().multiplyScalar(0.72) },
       { r: bands[1], y: low + span * 0.52, c: tones[1].clone().multiplyScalar(0.95) },
       { r: bands[2] * 0.72, y: low + span * 0.82, c: tones[2].clone().multiplyScalar(1.12) },
       { r: 0, y: top, c: tones[2].clone().multiplyScalar(1.2) },
     ], SIDES, 1);
-    if (low > height * 0.12) lathe([{ r: Math.max(0.12, model.params.trunk.radius), y: -0.5, c: bark }, { r: Math.max(0.1, model.params.trunk.radius * 0.7), y: low + 0.3, c: bark }], 3, 0);
+    if (low > height * (tiny ? 0.3 : 0.12)) lathe([{ r: Math.max(0.12, model.params.trunk.radius), y: -0.5, c: bark }, { r: Math.max(0.1, model.params.trunk.radius * 0.7), y: low + 0.3, c: bark }], 3, 0);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('aLeafy', new THREE.Float32BufferAttribute(leafy, 1));
-  return g;
+  return mergeVertices(g);
 }
 
 function blobMaterial(model: TreeModel): THREE.MeshStandardMaterial {
@@ -142,29 +153,54 @@ ${WIND_PARS}
 export class RemoteForest {
   readonly group = new THREE.Group();
   total = 0;
+  private pieces: { mesh: THREE.InstancedMesh; box: THREE.Box3; tall: number; full: THREE.BufferGeometry; tiny: THREE.BufferGeometry }[] = [];
+  private kinds: { dispose(): void }[] = [];
+
+  /** unit: сколько пикселей картинки занимает метр на расстоянии одного метра. */
+  cull(view: View, unit: number): void {
+    for (const { mesh, box, tall, full, tiny } of this.pieces) {
+      mesh.visible = view.box(box);
+      if (mesh.visible) mesh.geometry = (tall * unit) / Math.max(1, box.distanceToPoint(view.eye)) < SMALL ? tiny : full;
+    }
+  }
 
   clear(): void {
+    this.pieces = [];
     for (const o of [...this.group.children] as THREE.InstancedMesh[]) {
       this.group.remove(o);
       o.dispose();
-      o.geometry.dispose();
-      (o.material as THREE.Material).dispose();
     }
+    for (const k of this.kinds) k.dispose();
+    this.kinds = [];
     this.total = 0;
   }
 
   fill(trees: PlantedTree[], models: TreeModel[]): void {
     this.clear();
     this.total = trees.length;
-    const lots = models.map(() => Array.from({ length: SECTORS }, (): PlantedTree[] => []));
-    for (const t of trees) lots[t.species][Math.floor((Math.atan2(t.z, t.x) / (Math.PI * 2) + 1) * SECTORS) % SECTORS].push(t);
+    const lots = models.map(() => Array.from({ length: SECTORS * BANDS }, (): PlantedTree[] => []));
+    let near = Infinity;
+    let edge = 1;
+    for (const t of trees) {
+      const r = Math.hypot(t.x, t.z);
+      near = Math.min(near, r);
+      edge = Math.max(edge, r + 0.01);
+    }
+    for (const t of trees) {
+      const sector = Math.floor((Math.atan2(t.z, t.x) / (Math.PI * 2) + 1) * SECTORS) % SECTORS;
+      const band = Math.min(BANDS - 1, Math.floor((Math.log(Math.hypot(t.x, t.z) / near) / Math.log(edge / near)) * BANDS));
+      lots[t.species][sector * BANDS + band].push(t);
+    }
     const color = new THREE.Color();
     models.forEach((model, i) => {
       if (!lots[i].some((l) => l.length)) return;
       const material = blobMaterial(model);
+      const full = blobGeometry(model);
+      const tiny = blobGeometry(model, true);
+      this.kinds.push(material, full, tiny);
       for (const lot of lots[i]) {
         if (!lot.length) continue;
-        const mesh = new THREE.InstancedMesh(blobGeometry(model), material, lot.length);
+        const mesh = new THREE.InstancedMesh(full, material, lot.length);
         const m = mesh.instanceMatrix.array as Float32Array;
         lot.forEach((t, n) => {
           const cos = Math.cos(t.rot) * t.scale;
@@ -173,7 +209,15 @@ export class RemoteForest {
           const v = 0.76 + t.tint * 0.44;
           mesh.setColorAt(n, color.setRGB(v * (0.94 + ((t.tint * 7.3) % 1) * 0.16), v, v * 0.96));
         });
-        mesh.computeBoundingSphere();
+        const box = new THREE.Box3();
+        const p = new THREE.Vector3();
+        for (const t of lot) box.expandByPoint(p.set(t.x, t.y, t.z));
+        box.expandByScalar(model.radius * 2).max.y += model.height * 2;
+        // Проверку делает cull(): коробка куска гораздо теснее шара вокруг него.
+        mesh.frustumCulled = false;
+        mesh.renderOrder = ORDER.remote;
+        mesh.matrixAutoUpdate = false;
+        this.pieces.push({ mesh, box, tall: model.height * 1.15, full, tiny });
         this.group.add(mesh);
       }
     });

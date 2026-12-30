@@ -36,10 +36,8 @@ describe.each(PRESETS.map((p) => [p.name, p] as const))('заготовка «%s
   it('древесина вывернута наружу', () => expect(outward(wood[0])).toBeGreaterThan(0.97));
   it('каждый уровень детализации заметно легче предыдущего', () => {
     const t = LODS.map((_, i) => wood[i].index.length + foliage[i].index.length);
-    expect(t[1]).toBeLessThan(t[0] * 0.6);
-    expect(t[2]).toBeLessThan(t[1] * 0.6);
-    expect(t[3]).toBeLessThan(t[2] * 0.6);
-    expect(t[3] / 3).toBeLessThan(320);
+    for (let i = 1; i < t.length; i++) expect(t[i]).toBeLessThan(t[i - 1] * 0.75);
+    expect(t[t.length - 1] / 3).toBeLessThan(320);
   });
   it('высота близка к заданной', () => {
     expect(graph.height).toBeGreaterThan(params.trunk.height * 0.9);

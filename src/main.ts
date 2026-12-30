@@ -78,6 +78,8 @@ let around: ForestDoc = aroundDraft.doc ? completeForest(aroundDraft.doc) : fres
 let aroundOn = aroundDraft.on !== false;
 /** Насколько дерево выделено на фоне пейзажа. */
 const aroundLook = { focus: typeof aroundDraft.focus === 'number' ? clamp(aroundDraft.focus, 0, 1) : 0.5 };
+/** Вид воды меняется прямо в шейдере: ни землю, ни лес пересобирать не нужно. */
+const isWaterLook = (path: string): boolean => path.startsWith('water.') || path === 'colors.water';
 let aroundDirty: 'none' | 'plant' | 'terrain' | 'load' = 'load';
 let aroundWork: Generator<void> | null = null;
 forestView.onHorizon = () => updateStats();
@@ -174,6 +176,7 @@ const forestPanel = new Panel(
       }
       relief = terrain.kind;
     }
+    if (isWaterLook(path)) return;
     if (path.startsWith('terrain') || path.startsWith('colors')) forestDirty = forestDirty === 'load' ? 'load' : 'terrain';
     else if (forestDirty === 'none') forestDirty = 'plant';
   },
@@ -189,6 +192,7 @@ new Panel(aroundRest, [{ title: 'Главное дерево', open: true, field
 const aroundPanel = new Panel(
   aroundRest, SCENERY_GROUPS, () => around.settings, () => DEFAULT_FOREST,
   (path) => {
+    if (isWaterLook(path)) return;
     if (path.startsWith('terrain') || path.startsWith('colors')) aroundDirty = aroundDirty === 'load' ? 'load' : 'terrain';
     else if (aroundDirty === 'none') aroundDirty = 'plant';
   },
@@ -660,6 +664,8 @@ const redoButton = el('button', { textContent: '↷', title: 'Вернуть (Ct
 undoButton.setAttribute('aria-label', 'Отменить');
 redoButton.setAttribute('aria-label', 'Вернуть');
 const stats = el('span', { id: 'stats' });
+/** Частота кадров. В подсказке видно, кто не успевает: процессор или видеокарта. */
+const speed = el('span', { id: 'speed' });
 
 const fileName = (s: string): string => s.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'picture';
 
@@ -718,7 +724,7 @@ function renderBar(): void {
       el('button', { textContent: 'Случайное дерево', onclick: () => openTree(mixTrees(Math.floor(Math.random() * 1e9), TREE_GROUPS), null) }),
       camera, photo,
       el('button', { className: 'main', textContent: 'Экспорт дерева', title: 'Спрайт, анимация или 3D-модель', onclick: openExport }),
-      stats,
+      stats, speed,
     );
   } else {
     const size = el('input', { type: 'range', min: '2', max: '25', step: '0.5', value: String(radius) });
@@ -744,7 +750,7 @@ function renderBar(): void {
       persist();
       renderBar();
     } });
-    $('bar').replaceChildren(...tools, el('div', { className: 'cell' }, 'Кисть', size), reset, seedInput, dice, camera, photo, stats);
+    $('bar').replaceChildren(...tools, el('div', { className: 'cell' }, 'Кисть', size), reset, seedInput, dice, camera, photo, stats, speed);
   }
   updateBar();
 }
@@ -875,8 +881,12 @@ $('mode-forest').onclick = () => setMode('forest');
 
 let last = performance.now();
 let frames = 0;
+let busy = 0;
+let speedAt = 0;
 function loop(now: number): void {
   requestAnimationFrame(loop);
+  const began = performance.now();
+  stage.pace.tick(now - last);
   const dt = clamp((now - last) / 1000, 0, 0.1);
   last = now;
   if (mode === 'tree' && treeDirty) {
@@ -917,11 +927,18 @@ function loop(now: number): void {
   else climateUniforms.uClouds.value.z = 0;
   stage.animate(dt, view);
   stage.render();
+  busy += (performance.now() - began - busy) * 0.05;
+  if (now - speedAt > 500) {
+    speedAt = now;
+    speed.textContent = `${Math.round(1000 / stage.pace.interval)} к/с`;
+    speed.title = `Кадр ${stage.pace.interval.toFixed(1)} мс, из них процессор ${busy.toFixed(1)} мс. Видеокарта: ${stage.gpu}`;
+  }
   if (skyReady && ++frames % 4 === 0) nextPresetThumb();
 }
 
 async function start(): Promise<void> {
   setMode(mode);
+  if (/swiftshader|llvmpipe|software|basic render/i.test(stage.gpu)) toast('Браузер рисует без видеокарты, поэтому кадров мало. Включите аппаратное ускорение в настройках браузера.');
   renderSpecies();
   renderBiomes();
   renderAround();

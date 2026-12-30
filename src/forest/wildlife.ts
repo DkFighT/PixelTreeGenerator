@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, Rng, smoothstep } from '../core/random';
 import { climateUniforms, injectSurface } from '../render/climate';
+import type { View } from '../render/culling';
 import type { V3 } from '../tree/skeleton';
 import type { PlantedTree } from './planting';
 import type { Terrain } from './terrain';
@@ -188,13 +189,19 @@ class Herd {
     this.mesh.customDepthMaterial = depth;
   }
 
-  begin(): void {
+  private view: View | null = null;
+
+  /** Без view рисуются все: так удобнее в тестах. */
+  begin(view: View | null = null): void {
+    this.view = view;
     this.mesh.count = 0;
   }
 
   put(x: number, y: number, z: number, yaw: number, pitch: number, roll: number, scale: number, color: V3, pose: [number, number, number, number]): void {
     const n = this.mesh.count;
     if (n >= this.room || scale <= 0.001) return;
+    // Живёт зверь и за кадром, но рисовать его там незачем, если в кадр не падает его тень.
+    if (this.view && !(this.mesh.castShadow ? this.view.cast(x, y, z, 3) : this.view.sphere(x, y, z, 2))) return;
     this.m.compose(this.p.set(x, y, z), this.q.setFromEuler(this.e.set(roll, yaw, pitch)), this.s.setScalar(scale));
     this.m.toArray(this.mesh.instanceMatrix.array, n * 16);
     (this.mesh.instanceColor!.array as Float32Array).set(color, n * 3);
@@ -230,6 +237,8 @@ export class Wildlife {
     duck: new Herd(duck(), 40, { shadow: true }), bird: new Herd(bird(), 220), butterfly: new Herd(butterfly(), 260),
     firefly: new Herd(new Body().bar([-0.03, 0, 0], [0.03, 0, 0], [0.03, 0.03], [0.03, 0.03], [1, 1, 1]).build(), 160, { glow: true }),
   };
+  /** Насколько волна приподняла воду: утки качаются вместе с ней. */
+  lift: (x: number, z: number) => number = () => 0;
   /** Радиус вокруг середины, куда звери не заходят: там главное дерево. */
   core = 0;
   beasts: Beast[] = [];
@@ -336,12 +345,12 @@ export class Wildlife {
   }
 
   /** eye: камера, focus: куда она смотрит. flowers: где сейчас растут цветы, night: ночь ли на дворе. */
-  update(dt: number, eye: THREE.Vector3, focus: THREE.Vector3, flowers: V3[], night: boolean, wind: THREE.Vector2): void {
+  update(dt: number, eye: THREE.Vector3, focus: THREE.Vector3, flowers: V3[], night: boolean, wind: THREE.Vector2, view: View | null = null): void {
     if (!this.terrain || !this.settings) return;
     this.time += dt;
     const season = climateUniforms.uSeason.value;
     const calm = 1 - Math.min(1, climateUniforms.uWet.value * 1.5);
-    for (const h of Object.values(this.herds)) h.begin();
+    for (const h of Object.values(this.herds)) h.begin(view);
     for (const b of this.beasts) this.walk(b, dt, eye);
     if (season.w < 0.45) for (const d of this.ducks) this.swim(d, dt);
     this.flock(dt, night ? 0 : 0.35 + 0.65 * calm, wind);
@@ -421,7 +430,7 @@ export class Wildlife {
       d.yaw += d.turn * dt * 0.6;
     } else d.yaw += dt * 1.3;
     const dive = Math.sin(t * 0.19 + d.seed * 7) > 0.93 ? 1.6 : 0;
-    this.herds.duck.put(d.x, this.terrain!.water! - 0.03 + Math.sin(t * 1.7 + d.seed) * 0.015, d.z, d.yaw, 0, Math.sin(t * 1.3 + d.seed) * 0.04, 1.25, [1, 1, 1], [0, 0, dive, 0]);
+    this.herds.duck.put(d.x, this.terrain!.water! + this.lift(d.x, d.z) - 0.03 + Math.sin(t * 1.7 + d.seed) * 0.015, d.z, d.yaw, 0, Math.sin(t * 1.3 + d.seed) * 0.04, 1.25, [1, 1, 1], [0, 0, dive, 0]);
   }
 
   private flock(dt: number, share: number, wind: THREE.Vector2): void {

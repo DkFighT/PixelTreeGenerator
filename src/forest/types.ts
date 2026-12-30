@@ -26,6 +26,8 @@ export interface ForestSettings {
     bump: number;
     texture: number;
   };
+  /** Прозрачность, отражения, блики на дне, рябь и прибой с пеной. */
+  water: { clarity: number; reflect: number; caustics: number; waves: number; surf: number };
   colors: { grassA: string; grassB: string; soil: string; rock: string; sand: string; water: string };
   plant: { count: number; spacing: number; clump: number; grouping: number; sizeVar: number; slope: number; far: number };
   ground: { grass: number; grassHeight: number; rocks: number };
@@ -80,6 +82,7 @@ export const DEFAULT_FOREST: ForestSettings = {
     kind: 'hills', size: 170, relief: 11, scale: 1, rough: 0.35, ridge: 0.25, peaks: 210, distance: 800, water: 0.42, snow: 0.35,
     arid: 0, strata: 0.15, bump: 0.8, texture: 1,
   },
+  water: { clarity: 0.6, reflect: 1, caustics: 1, waves: 1, surf: 1 },
   colors: { grassA: '#5d7a33', grassB: '#93a048', soil: '#6d5439', rock: '#7d7a73', sand: '#b9a477', water: '#1f4a4e' },
   plant: { count: 340, spacing: 4.2, clump: 0.85, grouping: 0.6, sizeVar: 0.28, slope: 34, far: 0.95 },
   ground: { grass: 0.7, grassHeight: 0.42, rocks: 90 },

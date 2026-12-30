@@ -20,7 +20,8 @@ export function treeMeshes(model: TreeModel): THREE.Mesh[] {
   for (const m of [wood, foliage]) {
     m.castShadow = true;
     m.receiveShadow = true;
-    m.frustumCulled = false;
+    // Границы с запасом на ветер: дерево пропадает, только когда целиком ушло из кадра.
+    m.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, model.height / 2, 0), Math.hypot(model.height / 2, model.radius) * 1.3 + 1);
   }
   return [wood, foliage];
 }
@@ -64,7 +65,7 @@ export class TreeView implements LeafSource {
 
   constructor(private readonly stage: Stage) {
     this.group.add(this.decor, this.holder);
-    this.decor.add(this.makeGround(), this.grass.mesh, this.meadow.group);
+    this.decor.add(this.makeGround(), this.grass.group, this.meadow.group);
     this.meadow.lay(170);
   }
 
@@ -168,6 +169,11 @@ export class TreeView implements LeafSource {
   update(): void {
     // С пейзажем траву и тени ведёт он сам.
     if (!this.decor.visible) return;
+    // Поляна вокруг дерева ровная, за холмами прятать нечего.
+    this.stage.view.horizon = null;
+    this.stage.pipeline.wet = false;
+    this.stage.view.set(this.stage.camera);
+    this.grass.cull(this.stage.view);
     this.meadow.advance(4);
     this.meadow.update(this.stage.camera.position, this.stage.pixelAngle, 0, 0, 20);
     if (!this.model) return;

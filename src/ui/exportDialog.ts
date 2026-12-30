@@ -47,7 +47,7 @@ export function exportDialog(host: Host): () => void {
   const size = select('Высота дерева', [32, 48, 64, 96, 128, 192, 256, 384].map((s) => [String(s), `${s} px`]), '128');
   const frames = select('Кадров', [8, 12, 16, 24].map((s) => [String(s), String(s)]), '12');
   const length = select('Длина цикла', [['1.2', '1,2 с'], ['2', '2 с'], ['3', '3 с'], ['4', '4 с']], '2');
-  const detail = select('Детализация', [['0', 'Полная'], ['1', 'Средняя'], ['2', 'Низкая'], ['3', 'Для дальнего плана']], '0');
+  const detail = select('Детализация', [['0', 'Полная'], ['2', 'Средняя'], ['4', 'Низкая'], ['5', 'Для дальнего плана']], '0');
   const info = el('p', { className: 'note' });
   const preview = el('canvas');
   const save = el('button', { className: 'main', textContent: 'Скачать' });

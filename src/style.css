@@ -103,7 +103,8 @@ input[type='range']::-moz-range-thumb { width: 10px; height: 16px; background: v
 #bar .cell { display: flex; align-items: center; gap: 6px; padding: 0 6px; }
 #bar .cell input[type='range'] { width: 90px; }
 #bar input.seed { width: 84px; background: var(--ink); border: 0; padding: 5px 6px; font-variant-numeric: tabular-nums; }
-#stats { color: var(--mute); align-self: center; padding: 0 6px; font-variant-numeric: tabular-nums; }
+#stats, #speed { color: var(--mute); align-self: center; padding: 0 6px; font-variant-numeric: tabular-nums; }
+#speed { white-space: nowrap; }
 
 #toast { position: fixed; bottom: 112px; left: 50%; transform: translate(calc(-50% - 40px), 12px); padding: 8px 16px; opacity: 0; pointer-events: none; transition: opacity 0.15s, transform 0.15s; }
 #toast.show { opacity: 1; transform: translate(calc(-50% - 40px), 0); }

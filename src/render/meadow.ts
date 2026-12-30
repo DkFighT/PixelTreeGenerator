@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Rng } from '../core/random';
 import { climateUniforms, injectSurface } from './climate';
+import { ORDER, type View } from './culling';
 import { WIND_PARS, windUniforms } from './wind';
 
 export interface MeadowSpot { y: number; height: number; color: [number, number, number] }
@@ -118,7 +119,7 @@ export class Meadow {
         this.group.remove(c.mesh);
         c.mesh.dispose();
       }
-      const n = Math.max(2, Math.round((extent * 2) / 34));
+      const n = Math.max(2, Math.round((extent * 2) / 52));
       this.side = (extent * 2) / n;
       const across = Math.round(this.side / Math.max(1.15, (extent * 2) / Math.sqrt(limit)));
       this.step = this.side / across;
@@ -128,6 +129,7 @@ export class Meadow {
         mesh.setColorAt(0, new THREE.Color(1, 1, 1));
         mesh.count = 0;
         mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = false;
         mesh.boundingSphere = new THREE.Sphere();
         this.group.add(mesh);
         this.chunks.push({ mesh, x: (k % n) * this.side - extent, z: Math.floor(k / n) * this.side - extent, planted: 0, dirty: true });
@@ -192,7 +194,7 @@ export class Meadow {
   }
 
   /** hole: где стоит настоящая трава; радиус 0, если её сейчас нет. */
-  update(eye: THREE.Vector3, pixel: number, holeX: number, holeZ: number, holeRadius: number, detail = 1): void {
+  update(eye: THREE.Vector3, pixel: number, holeX: number, holeZ: number, holeRadius: number, detail = 1, view: View | null = null): void {
     this.pixel.value = pixel;
     this.full.value = FULL * detail;
     this.hole.value.set(holeX, holeZ, holeRadius);
@@ -202,7 +204,9 @@ export class Meadow {
       c.mesh.count = Math.ceil(c.planted * density(d, this.full.value));
       // Квадрат целиком внутри настоящей травы или слишком далеко рисовать незачем.
       const covered = Math.hypot(s.center.x - holeX, s.center.z - holeZ) + this.side * 0.71 < holeRadius * 0.4;
-      c.mesh.visible = c.planted > 0 && d < LAST && !covered;
+      c.mesh.visible = c.planted > 0 && d < LAST && !covered && (!view || view.seen(s.center.x, s.center.y, s.center.z, s.radius));
+      // Ближние квадраты рисуются первыми.
+      c.mesh.renderOrder = ORDER.meadow + d / 1e4;
     }
   }
 }

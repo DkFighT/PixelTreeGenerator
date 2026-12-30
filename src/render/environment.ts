@@ -21,6 +21,8 @@ export interface SkyData {
   /** Небо без солнца: рассеянный свет. Солнце отдельно светит направленным источником с тенями. */
   ambient: THREE.DataTexture;
   sunDirection: THREE.Vector3;
+  /** Где диск на самой карте. Свет для теней приходится поднимать, а блик должен сидеть на солнце. */
+  diskDirection: THREE.Vector3;
   sunColor: THREE.Color;
   sunIntensity: number;
   /** Цвет неба у горизонта по кругу, HORIZON_N отсчётов RGBA: в него уходит дымка. */
@@ -98,6 +100,7 @@ export function analyzeSky(data: Float32Array, width: number, height: number, fl
   }
   const total = luma(energy[0], energy[1], energy[2]);
   const sunDirection = sun.lengthSq() > 0 ? sun.normalize() : new THREE.Vector3(0.4, 0.8, 0.3).normalize();
+  const diskDirection = sunDirection.clone();
   // Слишком низкое солнце даёт бесконечные тени, немного приподнимаем.
   if (sunDirection.y < 0.13) {
     sunDirection.y = 0.13;
@@ -116,7 +119,7 @@ export function analyzeSky(data: Float32Array, width: number, height: number, fl
   const m = Math.max(...energy, 1e-6);
   const balance = Math.min(1, (MAX_SUN_RATIO * ambientIrr) / Math.max(total, 1e-6));
   return {
-    ambientData, sunDirection, horizon,
+    ambientData, sunDirection, diskDirection, horizon,
     sunColor: new THREE.Color(energy[0] / m, energy[1] / m, energy[2] / m),
     sunIntensity: m * balance,
     exposure: 3.4 / Math.max(ambientIrr + 0.35 * total * balance, 1e-5),

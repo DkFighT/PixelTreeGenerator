@@ -147,8 +147,20 @@ export const FOREST_GROUPS: Group[] = [
       land(r('terrain.scale', 'Ширина форм', 0.3, 3, 0.05), (t) => t.kind !== 'map'),
       land(r('terrain.rough', 'Неровность', 0, 1, 0.01), (t) => t.kind !== 'map'),
       land(r('terrain.ridge', 'Гребни и уступы', 0, 1, 0.01, 'У холмов заостряет гребни, у каньона и столовых гор делает стенки ступенчатыми'), (t) => ['hills', 'canyon', 'mesa'].includes(t.kind)),
-      r('terrain.water', 'Уровень воды', 0, 1, 0.01, 'Ноль выключает воду'),
       r('terrain.arid', 'Пески', 0, 1, 0.01, 'Доля песка вместо травы'),
+    ],
+  },
+  {
+    title: 'Вода', open: true, fields: [
+      r('terrain.water', 'Уровень воды', 0, 1, 0.01, 'Ноль выключает воду'),
+      ...[
+        r('water.clarity', 'Прозрачность', 0, 1, 0.01, 'Насколько глубоко видно дно'),
+        r('water.reflect', 'Отражения', 0, 1.5, 0.01),
+        r('water.caustics', 'Блики на дне', 0, 2, 0.01, 'Сетка солнечного света на мелководье. В тени, в пасмурную погоду и ночью её нет'),
+        r('water.waves', 'Рябь', 0, 2.5, 0.01),
+        r('water.surf', 'Прибой и пена', 0, 2, 0.01, 'Волны накатывают на берег там, где воды много: у островов и больших озёр. На прудах прибоя нет'),
+        c('colors.water', 'Цвет глубины'),
+      ].map((f) => land(f, (t) => t.water > 0.01)),
     ],
   },
   {
@@ -204,7 +216,7 @@ export const FOREST_GROUPS: Group[] = [
   {
     title: 'Цвета земли', fields: [
       c('colors.grassA', 'Трава, тёмная'), c('colors.grassB', 'Трава, светлая'), c('colors.soil', 'Почва'),
-      c('colors.rock', 'Скалы'), c('colors.sand', 'Песок'), c('colors.water', 'Вода'),
+      c('colors.rock', 'Скалы'), c('colors.sand', 'Песок'),
     ],
   },
 ];
@@ -256,6 +268,13 @@ export const sceneGroups = (skies: [string, string][]): Group[] => [
       r('light.ambient', 'Рассеянный свет', 0, 3, 0.01),
       r('light.shadow', 'Плотность теней', 0, 1, 0.01),
       r('light.fog', 'Дымка', 0, 1.5, 0.01),
+    ],
+  },
+  {
+    title: 'Лучи и блики', open: true, fields: [
+      r('glow.rays', 'Лучи сквозь кроны', 0, 2, 0.01, 'Видны, когда камера смотрит в сторону солнца или луны'),
+      r('glow.flare', 'Ореол и блики', 0, 2, 0.01),
+      { ...r('glow.stars', 'Звёзды', 0, 2, 0.01, 'Мерцают на ясном ночном небе, иногда падают'), when: (root) => (root as SceneSettings).light.sky === 'night' },
     ],
   },
   {

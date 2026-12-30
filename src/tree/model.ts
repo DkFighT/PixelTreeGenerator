@@ -32,7 +32,7 @@ function toGeometry(d: MeshData): THREE.BufferGeometry {
   g.setAttribute('color', new THREE.BufferAttribute(d.color, 3));
   g.setAttribute('aWind', new THREE.BufferAttribute(d.wind, 4));
   g.setAttribute('aFlutter', new THREE.BufferAttribute(d.flutter, 2));
-  g.setIndex(new THREE.BufferAttribute(d.index, 1));
+  g.setIndex(new THREE.BufferAttribute(d.position.length / 3 < 65536 ? new Uint16Array(d.index) : d.index, 1));
   return g;
 }
 

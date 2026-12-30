@@ -12,6 +12,7 @@ export const BIOMES: Biome[] = [
     id: 'alps', label: 'Альпы', species: [['Ель', 1.4], ['Сосна', 0.8]],
     settings: {
       terrain: { kind: 'mountains', relief: 17, scale: 1.1, rough: 0.45, peaks: 290, distance: 950, water: 0.3, snow: 0.5, strata: 0.2 },
+      water: { clarity: 0.75, waves: 0.8 },
       colors: { grassA: '#5b7f38', grassB: '#8fa650', soil: '#6a5a46', rock: '#6b6d72', sand: '#a39c8c' },
       plant: { count: 380, slope: 42, clump: 0.9 }, ground: { rocks: 260, grassHeight: 0.32 },
       flora: { bushKind: 'juniper', bushes: 0.35, flowers: 0.8, flowerA: '#f2f0ea', flowerB: '#4d6fd0', ferns: 0.15, tallGrass: 0.2, reeds: 0.2, lilies: 0 },
@@ -21,6 +22,7 @@ export const BIOMES: Biome[] = [
     id: 'canyon', label: 'Каньон', species: [['Сосна', 1, 0.7], ['Сухое', 0.5, 0.7]],
     settings: {
       terrain: { kind: 'canyon', relief: 19, scale: 1, rough: 0.5, ridge: 0.75, peaks: 130, distance: 840, water: 0.04, snow: 0, arid: 0.42, strata: 0.85 },
+      water: { clarity: 0.45 },
       colors: { ...DESERT, grassA: '#7f8445', grassB: '#a59a55' },
       plant: { count: 130, spacing: 5, slope: 30, far: 0.4 }, ground: { grass: 0.4, grassHeight: 0.35, rocks: 320 },
       flora: { bushKind: 'dry', bushes: 0.5, flowers: 0.15, flowerA: '#f0c25a', flowerB: '#d0603f', ferns: 0, tallGrass: 0.5, mushrooms: 0, lilies: 0, reeds: 0.5, cacti: 0.25 },
@@ -72,6 +74,7 @@ export const BIOMES: Biome[] = [
     id: 'island', label: 'Тропический остров', species: [['Пальма', 1], ['Джунгли', 0.5, 0.75]],
     settings: {
       terrain: { kind: 'islands', relief: 13, scale: 1.1, rough: 0.35, peaks: 0, distance: 900, water: 0.5, snow: 0, strata: 0.1 },
+      water: { clarity: 0.85, waves: 1.2 },
       colors: { grassA: '#4e8a35', grassB: '#93b04a', soil: '#7a5a3c', rock: '#6d665f', sand: '#e2cc9a', water: '#137a86' },
       plant: { count: 260, spacing: 4, clump: 0.6, far: 0.7 }, ground: { rocks: 70 },
       flora: { bushKind: 'flowering', bushes: 0.8, flowers: 0.6, flowerA: '#ffd9e6', flowerB: '#e0456f', ferns: 0.9, mushrooms: 0.1, reeds: 0.1, lilies: 0 },
@@ -81,6 +84,7 @@ export const BIOMES: Biome[] = [
     id: 'swamp', label: 'Болото', species: [['Ива', 1, 0.85], ['Сухое', 0.45], ['Берёза', 0.5, 0.8]],
     settings: {
       terrain: { kind: 'hills', relief: 2.6, scale: 0.55, rough: 0.5, ridge: 0, peaks: 45, distance: 930, water: 0.66, snow: 0 },
+      water: { clarity: 0.22, waves: 0.35, caustics: 0.4 },
       colors: { grassA: '#4b5c2c', grassB: '#7b8240', soil: '#453a2b', rock: '#5f6058', sand: '#5d513a', water: '#2b3a2a' },
       plant: { count: 260, spacing: 4.5, clump: 0.6 }, ground: { grass: 0.9, grassHeight: 0.6, rocks: 30 },
       flora: { bushKind: 'leafy', bushes: 0.5, flowers: 0.25, flowerA: '#efe7c8', flowerB: '#c9b445', ferns: 0.8, tallGrass: 0.7, reeds: 1, mushrooms: 0.7, lilies: 1 },

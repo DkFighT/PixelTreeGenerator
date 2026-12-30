@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { applyClimateUniforms, blendClimate, computeClimate, type Climate, type SeasonSettings, type WeatherSettings } from './climate';
 import { loadSky, SKIES, type SkyData } from './environment';
+import { View } from './culling';
+import { WATER_LAYER } from './water';
 import { LeafFall, type LeafSource } from './leafFall';
 import { Lightning, Precipitation } from './precipitation';
 import { PixelPipeline, type PixelSettings } from './pixelPipeline';
+import { Pace } from './pace';
+import type { GlowSettings } from './skyGlow';
 import { applyWind, windUniforms, type WindSettings } from './wind';
 
 export interface LightSettings {
@@ -17,7 +21,7 @@ export interface LightSettings {
   fog: number;
 }
 
-export interface SceneSettings { season: SeasonSettings; weather: WeatherSettings; wind: WindSettings; light: LightSettings; pixel: PixelSettings; detail: DetailSettings }
+export interface SceneSettings { season: SeasonSettings; weather: WeatherSettings; wind: WindSettings; light: LightSettings; glow: GlowSettings; pixel: PixelSettings; detail: DetailSettings }
 /** distance: во сколько раз дальше обычного держатся подробные модели. */
 export interface DetailSettings { distance: number }
 
@@ -26,6 +30,7 @@ export const DEFAULT_SCENE: SceneSettings = {
   weather: { type: 'clear', power: 1 },
   wind: { strength: 0.45, direction: 20, speed: 1, gusts: 0.5, turbulence: 0.5 },
   light: { sky: 'golden', rotation: 0, exposure: 1, sun: 1, ambient: 1, shadow: 1, fog: 0.25 },
+  glow: { rays: 1, flare: 1, stars: 1 },
   detail: { distance: 1 },
   pixel: { size: 4, smooth: 2, outline: 0.5, levels: 22, dither: 0.5, palette: 'none', saturation: 1.12, contrast: 1.08 },
 };
@@ -49,10 +54,17 @@ export class Stage {
   private shown = '';
   private climate: Climate;
   private target: Climate;
+  /** Что сейчас видит камера: по нему отсекается всё, что за кадром. */
+  readonly view = new View();
+  /** Откуда и куда смотрела камера, когда карта теней рисовалась в последний раз. */
+  private readonly shadowEye = new THREE.Vector3(1e9, 0, 0);
+  private readonly shadowDir = new THREE.Vector3();
   readonly leafFall = new LeafFall();
   private readonly rain = new Precipitation();
   readonly lightning = new Lightning();
   private exposure = 1;
+  /** Где на небе видно солнце или луну. */
+  readonly glowDir = new THREE.Vector3(0, 1, 0);
   settings: SceneSettings;
 
   constructor(readonly canvas: HTMLCanvasElement, settings: SceneSettings) {
@@ -62,15 +74,27 @@ export class Stage {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.pipeline = new PixelPipeline(this.renderer);
     this.sun.castShadow = true;
+    // Свет действует только на слои, в которых состоит сам.
+    this.sun.layers.enable(WATER_LAYER);
+    this.rain.mesh.layers.set(WATER_LAYER);
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0004;
+    this.scene.matrixAutoUpdate = false;
     this.scene.add(this.sun, this.sun.target, this.leafFall.mesh, this.rain.mesh, this.lightning.bolt);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.53;
+  }
+
+  /** Название видеокарты, если браузер его не скрывает. */
+  get gpu(): string {
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
   }
 
   /** Своя карта неба, загруженная пользователем. */
@@ -112,6 +136,7 @@ export class Stage {
       this.scene.environmentRotation.set(0, turn, 0);
       this.scene.backgroundRotation.set(0, turn, 0);
       this.sunDir.copy(sky.sunDirection).applyAxisAngle(UP, turn);
+      this.glowDir.copy(sky.diskDirection).applyAxisAngle(UP, turn);
       this.sun.color.copy(sky.sunColor);
       const info = SKIES.find((s) => s.id === this.chosen);
       if (info) this.sun.color.multiply(new THREE.Color(info.tint));
@@ -140,6 +165,14 @@ export class Stage {
     this.scene.environmentIntensity = light.ambient * flash;
     this.scene.backgroundIntensity = flash;
     this.pipeline.exposure = this.exposure * (1 - 0.22 * Math.min(1, c.rain) - 0.2 * Math.min(1, c.thunder));
+    const gain = SKIES.find((s) => s.id === this.chosen)?.gain ?? 1;
+    const night = this.chosen === 'night' ? 1 - Math.min(1, c.cloud) : 0;
+    this.pipeline.glow.settings = this.settings.glow;
+    this.pipeline.glow.source = {
+      dir: this.glowDir, color: this.sun.color, night, turn: (light.rotation * Math.PI) / 180, exposure: this.pipeline.exposure, haze: light.fog,
+      // За сплошными тучами светила не видно. На пасмурной карте его нет вовсе.
+      power: this.chosen === 'overcast' ? 0 : (1 - Math.min(1, c.cloud)) * Math.min(1.5, light.sun) * gain ** 0.6,
+    };
     this.pipeline.setFog(light.fog * 0.0036 + c.haze * 0.0065);
   }
 
@@ -181,6 +214,12 @@ export class Stage {
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) this.renderer.setSize(w, h, false);
+    // Пропорции нужны ещё до рендера: по ним решается, что попадает в кадр.
+    const aspect = Math.max(8, Math.ceil(w / this.pixelSize)) / this.rows;
+    if (this.camera.aspect !== aspect) {
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   get pixelSize(): number {
@@ -209,13 +248,24 @@ export class Stage {
     const bright = (0.75 * Math.max(0.3, gain)) / Math.max(1e-6, this.pipeline.exposure);
     this.lightning.update(dt, this.camera, c.thunder, bright);
     this.applyClimate();
+    this.pipeline.glow.update(dt);
     const breeze = this.breeze;
     this.rain.update(dt, this.camera, this.rows * this.settings.pixel.smooth, c.rain, c.snowfall, breeze, bright);
     this.leafFall.update(dt, c.leafRate, breeze, leaves, this.camera.position, this.pixelAngle);
   }
 
+  readonly pace = new Pace();
+
+  private frame = 0;
+
   render(): void {
     this.resize();
+    // Тени качаются медленно, им хватает каждого второго кадра. Это половина всей работы над тенями.
+    if (++this.frame % 2 === 0 || this.view.eye.distanceTo(this.shadowEye) > 2 || this.view.dir.distanceTo(this.shadowDir) > 0.04) this.renderer.shadowMap.needsUpdate = true;
+    if (this.renderer.shadowMap.needsUpdate) {
+      this.shadowEye.copy(this.view.eye);
+      this.shadowDir.copy(this.view.dir);
+    }
     this.pipeline.render(this.scene, this.camera, this.canvas.width, this.canvas.height, this.pixelSize);
   }
 }
