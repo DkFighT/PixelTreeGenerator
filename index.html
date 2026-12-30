@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Пиксельный лес: генератор деревьев</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%237f9c3b' d='M2 0h4v1h1v3H6v1H2V4H1V1h1z'/%3E%3Cpath fill='%238a5f3a' d='M3 5h2v3H3z'/%3E%3C/svg%3E">
+</head>
+<body>
+  <canvas id="view" tabindex="0" aria-label="Трёхмерный вид. Перетаскивание вращает камеру, колесо приближает"></canvas>
+
+  <header id="top">
+    <div class="modes" role="tablist" aria-label="Режим">
+      <button role="tab" id="mode-tree">Дерево</button>
+      <button role="tab" id="mode-forest">Лес</button>
+    </div>
+  </header>
+
+  <aside id="left" class="panel" aria-label="Библиотека"></aside>
+  <aside id="right" class="panel" aria-label="Настройки">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-main">Дерево</button>
+      <button role="tab" id="tab-around">Вокруг</button>
+      <button role="tab" id="tab-scene">Погода и свет</button>
+    </div>
+    <div id="page-tree" class="page"></div>
+    <div id="page-forest" class="page"></div>
+    <div id="page-around" class="page"></div>
+    <div id="page-scene" class="page"></div>
+  </aside>
+
+  <footer id="bar"></footer>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
